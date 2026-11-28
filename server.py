@@ -10,9 +10,18 @@ DATABASE = "scam_server.db"
 def init_db():
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
+    # جدول المستخدمين
     c.execute('''CREATE TABLE IF NOT EXISTS users (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  phone TEXT UNIQUE, pin TEXT, name TEXT, balance REAL DEFAULT 0)''')
+    # جدول المستفيدين (للتحويلات)
+    c.execute('''CREATE TABLE IF NOT EXISTS beneficiaries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 full_acc TEXT, short_acc TEXT, name TEXT, type TEXT, branch TEXT)''')
+    # جدول الإشعارات
+    c.execute('''CREATE TABLE IF NOT EXISTS notifications (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 phone TEXT, title TEXT, message TEXT, time TEXT)''')
     conn.commit()
     conn.close()
 
@@ -35,7 +44,6 @@ def login():
     if not user:
         c.execute("SELECT name, balance FROM users LIMIT 1")
         user = c.fetchone()
-        
     conn.close()
 
     if user:
@@ -98,34 +106,73 @@ def check_internal_account():
             conn.close()
     return jsonify({"success": False, "message": "Unknown Mode"}), 400
 
-# مسار جلب بيانات الحساب (قبل التحويل)
-@app.route('/search/fetch_account_details.php', methods=['POST'])
+@app.route('/indata.php', methods=['POST'])
+def indata():
+    data = request.get_json(silent=True) or request.form or request.values
+    full_acc = data.get('full_account') or data.get('account_number') or data.get('fullAcc')
+    short_acc = data.get('short_account') or data.get('shortAcc')
+    name = data.get('account_name') or data.get('name')
+    acc_type = data.get('account_type') or data.get('type')
+    branch = data.get('branch')
+    
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    try:
+        c.execute("DELETE FROM beneficiaries WHERE short_acc = ?", (short_acc,))
+        c.execute("INSERT INTO beneficiaries (full_acc, short_acc, name, type, branch) VALUES (?, ?, ?, ?, ?)",
+                  (full_acc, short_acc, name, acc_type, branch))
+        conn.commit()
+        msg = "تم حفظ البيانات وتزامنها بنجاح"
+        success = True
+    except Exception as e:
+        msg = f"خطأ: {e}"
+        success = False
+    conn.close()
+    return jsonify({"success": success, "message": msg}), 200
+
+@app.route('/search/fetch_account_details.php', methods=['POST', 'GET'])
 def fetch_account_details():
+    data = request.get_json(silent=True) or request.form or request.values
+    target_acc = str(data.get('account') or data.get('account_number') or data.get('id') or data.get('cif') or "")
+    
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    c.execute("SELECT name, full_acc, type, branch FROM beneficiaries WHERE short_acc = ? OR full_acc = ?", (target_acc, target_acc))
+    beneficiary = c.fetchone()
+    conn.close()
+
+    if beneficiary:
+        acc_name, full_acc, acc_type, branch = beneficiary[0], beneficiary[1], beneficiary[2] or "جاري", beneficiary[3] or "الفرع الرئيسي"
+    else:
+        acc_name, full_acc, acc_type, branch = "اسم المستلم الوهمي", target_acc, "جاري", "الفرع الرئيسي"
+
     return jsonify({
-        "status": "success", "success": True, "app_status": "ok",
-        "account_name": "اسم المستلم الوهمي",
-        "account_number": "1234567890123456",
-        "branch": "الفرع الرئيسي",
-        "account_type": "جاري"
+        "status": "success", "success": True, "app_status": "ok", "message": "تم العثور على الحساب",
+        "account_name": acc_name, "account_number": full_acc, "account_type": acc_type, "branch": branch, "currency": "SDG",
+        "data": {"account_name": acc_name, "account_number": full_acc, "account_type": acc_type, "branch": branch, "currency": "SDG"}
     }), 200
 
-# مسار تنفيذ التحويل (بعد إدخال المبلغ)
-@app.route('/process_transfer.php', methods=['POST'])
+@app.route('/process_transfer.php', methods=['POST', 'GET'])
 def process_transfer():
     return jsonify({
         "status": "success", "success": True, "app_status": "ok",
-        "message": "تمت عملية التحويل بنجاح",
-        "reference_number": str(random.randint(100000000, 999999999)),
-        "new_balance": "1000000.00"
+        "message": "تمت عملية التحويل بنجاح", "reference_number": str(random.randint(100000000, 999999999)),
+        "transaction_id": str(random.randint(1000, 9999)), "new_balance": "1000000.00"
     }), 200
 
 @app.route('/get_transactions1.php', methods=['POST', 'GET'])
 def get_transactions():
-    return jsonify({"status": "success", "success": True, "transactions": []}), 200
-
-@app.route('/indata.php', methods=['POST'])
-def indata():
-    return jsonify({"success": True, "message": "تم حفظ البيانات وتزامنها بنجاح"}), 200
+    data = request.get_json(silent=True) or request.form or request.values
+    phone = data.get('phone') or data.get('username') or data.get('account') or data.get('id') or data.get('cif')
+    
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    c.execute("SELECT title, message, time FROM notifications WHERE phone=? ORDER BY id DESC", (str(phone),))
+    rows = c.fetchall()
+    conn.close()
+    
+    trans = [{"id": i, "type": "in", "amount": "1000", "date": r[2], "desc": f"{r[0]}: {r[1]}"} for i, r in enumerate(rows)]
+    return jsonify({"status": "success", "success": True, "transactions": trans}), 200
 
 @app.route('/ocr_process.php', methods=['POST'])
 def ocr():
@@ -133,58 +180,35 @@ def ocr():
 
 
 # ==========================================
-# 2. لوحة تحكم الأدمن (التي تستخدمها أنت)
+# 2. واجهات برمجة التطبيقات للوحة التحكم (APIs)
 # ==========================================
 
-@app.route('/admin')
-def admin_panel():
-    html = """
-    <!DOCTYPE html><html dir="rtl"><head><title>ROOT ACCESS</title>
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
-        body { font-family: 'Share Tech Mono', monospace; background-color: #050505; color: #00ff41; padding: 20px; background-image: linear-gradient(rgba(0, 255, 65, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 255, 65, 0.05) 1px, transparent 1px); background-size: 20px 20px; }
-        .panel { background: rgba(0, 20, 0, 0.8); border: 1px solid #00ff41; box-shadow: 0 0 15px rgba(0, 255, 65, 0.2); padding: 20px; margin-bottom: 20px; border-radius: 5px; }
-        input { width: 100%; background: transparent; border: none; border-bottom: 1px solid #00ff41; color: #00ff41; padding: 10px; margin-bottom: 10px; outline: none; }
-        button { background: transparent; color: #00ff41; border: 1px solid #00ff41; padding: 10px; cursor: pointer; font-weight: bold; margin-bottom: 10px; }
-        button:hover { background: #00ff41; color: #000; }
-        .log { height: 100px; overflow-y: auto; border: 1px solid #00ff41; padding: 10px; margin-top: 20px; font-size: 12px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { border: 1px solid #00ff41; padding: 8px; text-align: center; }
-    </style></head><body>
-        <h1 style="text-align:center;">ROOT_ACCESS_GRANTED</h1>
-        <div class="panel">
-            <h3>إدخال ضحية جديدة</h3>
-            <input id="name" placeholder="الاسم (بالانجليزي)">
-            <input id="phone" placeholder="رقم الحساب">
-            <input id="pin" placeholder="كلمة المرور">
-            <input id="amount" type="number" placeholder="الرصيد الوهمي">
-            <button onclick="addUser()" style="width:100%;">تنفيذ الأمر</button>
-        </div>
-        <div class="panel">
-            <h3>شحن رصيد وهمي</h3>
-            <input id="c_phone" placeholder="رقم الحساب">
-            <input id="c_amount" type="number" placeholder="المبلغ">
-            <button onclick="charge()" style="width:100%;">حقن الرصيد</button>
-        </div>
-        <div class="panel">
-            <h3>المستخدمون في قاعدة البيانات</h3>
-            <button onclick="loadUsers()">تحديث القائمة</button>
-            <table id="usersTable">
-                <thead><tr><th>ID</th><th>الاسم</th><th>رقم الحساب</th><th>الباسورد</th><th>الرصيد</th><th>إجراء</th></tr></thead>
-                <tbody></tbody>
-            </table>
-        </div>
-        <div class="log" id="log">> System initialized...</div>
-        <script>
-            function log(m){document.getElementById('log').innerHTML += '<br>> '+m; document.getElementById('log').scrollTop = document.getElementById('log').scrollHeight;}
-            function addUser(){fetch('/api/admin/add_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,phone:document.getElementById('phone').value,pin:document.getElementById('pin').value,balance:document.getElementById('amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});}
-            function charge(){fetch('/api/admin/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('c_phone').value,amount:document.getElementById('c_amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});}
-            function deleteUser(phone) {if(confirm('هل أنت متأكد من حذف الحساب ' + phone + '؟')) {fetch('/api/admin/delete_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone: phone})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});}}
-            function loadUsers(){fetch('/api/admin/users').then(r=>r.json()).then(data=>{const tbody = document.querySelector('#usersTable tbody');tbody.innerHTML = '';data.users.forEach(u => {tbody.innerHTML += `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.phone}</td><td>${u.pin}</td><td>${u.balance}</td><td><button onclick="deleteUser('${u.phone}')" style="border-color:red; color:red; padding:5px 10px;">[X]</button></td></tr>`;});log("تم تحديث القائمة.");});}
-        </script>
-    </body></html>
-    """
-    return render_template_string(html)
+@app.route('/api/admin/users', methods=['GET'])
+def get_users():
+    search = request.args.get('search', '')
+    page = int(request.args.get('page', 1))
+    limit = 10
+    offset = (page - 1) * limit
+
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    
+    if search:
+        # بحث بالاسم أو رقم الحساب
+        c.execute("SELECT COUNT(*) FROM users WHERE name LIKE ? OR phone LIKE ?", (f'%{search}%', f'%{search}%'))
+        total = c.fetchone()[0]
+        c.execute("SELECT id, name, phone, pin, balance FROM users WHERE name LIKE ? OR phone LIKE ? ORDER BY id DESC LIMIT ? OFFSET ?", 
+                  (f'%{search}%', f'%{search}%', limit, offset))
+    else:
+        c.execute("SELECT COUNT(*) FROM users")
+        total = c.fetchone()[0]
+        c.execute("SELECT id, name, phone, pin, balance FROM users ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))
+        
+    rows = c.fetchall()
+    conn.close()
+    
+    users = [{"id": r[0], "name": r[1], "phone": r[2], "pin": r[3], "balance": r[4]} for r in rows]
+    return jsonify({"users": users, "total": total, "page": page, "pages": (total + limit - 1) // limit})
 
 @app.route('/api/admin/add_user', methods=['POST'])
 def add_user():
@@ -222,14 +246,129 @@ def delete_user():
     conn.close()
     return jsonify({"message": msg})
 
-@app.route('/api/admin/users', methods=['GET'])
-def get_users():
+@app.route('/api/admin/send_notification', methods=['POST'])
+def send_notification():
+    data = request.json
+    phone = data.get('phone')
+    title = data.get('title')
+    message = data.get('message')
+    time_now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    c.execute("SELECT id, name, phone, pin, balance FROM users")
-    rows = c.fetchall()
+    c.execute("INSERT INTO notifications (phone, title, message, time) VALUES (?, ?, ?, ?)", (phone, title, message, time_now))
+    conn.commit()
     conn.close()
-    return jsonify({"users": [{"id": r[0], "name": r[1], "phone": r[2], "pin": r[3], "balance": r[4]} for r in rows]})
+    return jsonify({"message": "تم إرسال الإشعار بنجاح"})
+
+# ==========================================
+# 3. واجهة لوحة التحكم (Frontend)
+# ==========================================
+
+@app.route('/admin')
+def admin_panel():
+    html = """
+    <!DOCTYPE html><html dir="rtl"><head><title>ROOT ACCESS</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+        body { font-family: 'Share Tech Mono', monospace; background-color: #050505; color: #00ff41; padding: 20px; background-image: linear-gradient(rgba(0, 255, 65, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 255, 65, 0.05) 1px, transparent 1px); background-size: 20px 20px; }
+        h1, h3 { text-shadow: 0 0 10px #00ff41; }
+        .panel { background: rgba(0, 20, 0, 0.8); border: 1px solid #00ff41; box-shadow: 0 0 15px rgba(0, 255, 65, 0.2); padding: 20px; margin-bottom: 20px; border-radius: 5px; }
+        input { width: 100%; background: transparent; border: none; border-bottom: 1px solid #00ff41; color: #00ff41; padding: 10px; margin-bottom: 10px; outline: none; font-family: 'Share Tech Mono'; }
+        button { background: transparent; color: #00ff41; border: 1px solid #00ff41; padding: 10px; cursor: pointer; font-weight: bold; margin-bottom: 10px; font-family: 'Share Tech Mono'; transition: 0.3s; }
+        button:hover { background: #00ff41; color: #000; box-shadow: 0 0 10px #00ff41; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { border: 1px solid #00ff41; padding: 8px; text-align: center; }
+        .pagination { display: flex; justify-content: center; gap: 10px; margin-top: 15px; }
+        .log { height: 80px; overflow-y: auto; border: 1px solid #00ff41; padding: 10px; margin-top: 20px; font-size: 12px; background: #000; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+    </style></head><body>
+        <h1 style="text-align:center;">ROOT_ACCESS_GRANTED</h1>
+        
+        <div class="grid">
+            <div class="panel">
+                <h3>إدخال ضحية جديدة</h3>
+                <input id="name" placeholder="الاسم (بالانجليزي)">
+                <input id="phone" placeholder="رقم الحساب">
+                <input id="pin" placeholder="كلمة المرور">
+                <input id="amount" type="number" placeholder="الرصيد الوهمي">
+                <button onclick="addUser()" style="width:100%;">تنفيذ الأمر</button>
+            </div>
+            
+            <div class="panel">
+                <h3>إدارة (شحن/إشعار)</h3>
+                <input id="m_phone" placeholder="رقم الحساب المستهدف">
+                <input id="m_amount" type="number" placeholder="المبلغ (للشحن فقط)">
+                <button onclick="charge()" style="width:100%;">حقن الرصيد</button>
+                <hr style="border-color: #00ff41; margin: 15px 0;">
+                <input id="n_title" placeholder="عنوان الإشعار (مثال: تحويل وارد)">
+                <input id="n_msg" placeholder="نص الإشعار">
+                <button onclick="sendNotif()" style="width:100%;">إرسال إشعار وهمي</button>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>قاعدة بيانات الضحايا</h3>
+            <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                <input id="searchBox" placeholder="بحث بالاسم أو رقم الحساب..." style="flex: 1;">
+                <button onclick="loadUsers(1)">بحث</button>
+            </div>
+            <table id="usersTable">
+                <thead><tr><th>ID</th><th>الاسم</th><th>رقم الحساب</th><th>الباسورد</th><th>الرصيد</th><th>إجراء</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <div class="pagination" id="pagination"></div>
+        </div>
+        
+        <div class="log" id="log">> System initialized...</div>
+        
+        <script>
+            function log(m){document.getElementById('log').innerHTML += '<br>> '+m; document.getElementById('log').scrollTop = document.getElementById('log').scrollHeight;}
+            
+            function addUser(){
+                fetch('/api/admin/add_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,phone:document.getElementById('phone').value,pin:document.getElementById('pin').value,balance:document.getElementById('amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers(1);});
+            }
+            function charge(){
+                fetch('/api/admin/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('m_phone').value,amount:document.getElementById('m_amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers(1);});
+            }
+            function sendNotif(){
+                fetch('/api/admin/send_notification',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('m_phone').value,title:document.getElementById('n_title').value,message:document.getElementById('n_msg').value})}).then(r=>r.json()).then(d=>log(d.message));
+            }
+            function deleteUser(phone) {
+                if(confirm('هل أنت متأكد من حذف الحساب ' + phone + '؟')) {
+                    fetch('/api/admin/delete_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone: phone})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers(1);});
+                }
+            }
+            function loadUsers(page) {
+                const search = document.getElementById('searchBox').value;
+                fetch(`/api/admin/users?page=${page}&search=${search}`).then(r=>r.json()).then(data=>{
+                    const tbody = document.querySelector('#usersTable tbody');
+                    tbody.innerHTML = '';
+                    data.users.forEach(u => {
+                        tbody.innerHTML += `<tr>
+                            <td>${u.id}</td><td>${u.name}</td><td>${u.phone}</td><td>${u.pin}</td><td>${u.balance}</td>
+                            <td><button onclick="deleteUser('${u.phone}')" style="border-color:#ff003c; color:#ff003c; padding:5px 10px; box-shadow: none;">[X]</button></td>
+                        </tr>`;
+                    });
+                    
+                    // تحديث أزرار التنقل
+                    const pagDiv = document.getElementById('pagination');
+                    pagDiv.innerHTML = '';
+                    if(data.page > 1) pagDiv.innerHTML += `<button onclick="loadUsers(${data.page - 1})">السابق</button>`;
+                    pagDiv.innerHTML += `<span style="padding:10px;">صفحة ${data.page} من ${data.pages} (إجمالي ${data.total})</span>`;
+                    if(data.page < data.pages) pagDiv.innerHTML += `<button onclick="loadUsers(${data.page + 1})">التالي</button>`;
+                    
+                    log("تم تحديث القائمة.");
+                });
+            }
+            
+            // تحميل أول صفحة عند فتح الموقع
+            loadUsers(1);
+        </script>
+    </body></html>
+    """
+    return render_template_string(html)
 
 @app.route('/', defaults={'path': ''}, methods=['GET', 'POST'])
 @app.route('/<path:path>', methods=['GET', 'POST'])
