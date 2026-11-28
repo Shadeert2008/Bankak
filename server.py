@@ -29,12 +29,9 @@ def login():
     
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    
-    # البحث عن الحساب (تجاهل الباسورد لضمان الدخول)
     c.execute("SELECT name, balance FROM users WHERE phone=?", (str(phone),))
     user = c.fetchone()
     
-    # إذا لم يجد الحساب، يجلب أول حساب متاح
     if not user:
         c.execute("SELECT name, balance FROM users LIMIT 1")
         user = c.fetchone()
@@ -73,8 +70,6 @@ def check_internal_account():
     mode = data.get('mode')
     
     if mode == 'check':
-        # لمنع ظهور شاشة إنشاء الحساب كل مرة:
-        # نجلب آخر حساب تم إنشاؤه ونرسله للتطبيق ليقوم بتعبئته تلقائياً
         conn = sqlite3.connect(DATABASE)
         c = conn.cursor()
         c.execute("SELECT phone, pin FROM users ORDER BY id DESC LIMIT 1")
@@ -82,14 +77,8 @@ def check_internal_account():
         conn.close()
 
         if last_user:
-            return jsonify({
-                "success": True, 
-                "found": True, 
-                "account_number": last_user[0], 
-                "password": last_user[1]
-            }), 200
-        else:
-            return jsonify({"success": True, "found": False}), 200
+            return jsonify({"success": True, "found": True, "account_number": last_user[0], "password": last_user[1]}), 200
+        return jsonify({"success": True, "found": False}), 200
         
     elif mode == 'register':
         username = data.get('username') or data.get('name') or data.get('user')
@@ -107,15 +96,41 @@ def check_internal_account():
             return jsonify({"success": False, "message": str(e)}), 500
         finally:
             conn.close()
-            
     return jsonify({"success": False, "message": "Unknown Mode"}), 400
+
+# مسار جلب بيانات الحساب (قبل التحويل)
+@app.route('/search/fetch_account_details.php', methods=['POST'])
+def fetch_account_details():
+    return jsonify({
+        "status": "success", "success": True, "app_status": "ok",
+        "account_name": "اسم المستلم الوهمي",
+        "account_number": "1234567890123456",
+        "branch": "الفرع الرئيسي",
+        "account_type": "جاري"
+    }), 200
+
+# مسار تنفيذ التحويل (بعد إدخال المبلغ)
+@app.route('/process_transfer.php', methods=['POST'])
+def process_transfer():
+    return jsonify({
+        "status": "success", "success": True, "app_status": "ok",
+        "message": "تمت عملية التحويل بنجاح",
+        "reference_number": str(random.randint(100000000, 999999999)),
+        "new_balance": "1000000.00"
+    }), 200
 
 @app.route('/get_transactions1.php', methods=['POST', 'GET'])
 def get_transactions():
-    return jsonify({"status": "success", "success": True, "transactions": [
-        {"id": "1", "amount": "1000", "type": "in", "date": "2024-11-28", "desc": "إيداع نقدي"},
-        {"id": "2", "amount": "500", "type": "out", "date": "2024-11-28", "desc": "سحب نقدي"}
-    ]}), 200
+    return jsonify({"status": "success", "success": True, "transactions": []}), 200
+
+@app.route('/indata.php', methods=['POST'])
+def indata():
+    return jsonify({"success": True, "message": "تم حفظ البيانات وتزامنها بنجاح"}), 200
+
+@app.route('/ocr_process.php', methods=['POST'])
+def ocr():
+    return jsonify({"success": True, "data": {"full_account": "123456789012", "account_name": "اسم وهمي", "account_type": "جاري", "account_branch": "الرئيسي"}}), 200
+
 
 # ==========================================
 # 2. لوحة تحكم الأدمن (التي تستخدمها أنت)
@@ -137,65 +152,35 @@ def admin_panel():
         th, td { border: 1px solid #00ff41; padding: 8px; text-align: center; }
     </style></head><body>
         <h1 style="text-align:center;">ROOT_ACCESS_GRANTED</h1>
-        
         <div class="panel">
-            <h3>إدخال ضحية جديدة (تحديد الرصيد يدوياً)</h3>
+            <h3>إدخال ضحية جديدة</h3>
             <input id="name" placeholder="الاسم (بالانجليزي)">
-            <input id="phone" placeholder="رقم الحساب (الذي ستخبره للضحية)">
-            <input id="pin" placeholder="كلمة المرور (التي ستخبره للضحية)">
-            <input id="amount" type="number" placeholder="الرصيد الوهمي (SDG)">
+            <input id="phone" placeholder="رقم الحساب">
+            <input id="pin" placeholder="كلمة المرور">
+            <input id="amount" type="number" placeholder="الرصيد الوهمي">
             <button onclick="addUser()" style="width:100%;">تنفيذ الأمر</button>
         </div>
-        
         <div class="panel">
-            <h3>شحن رصيد وهمي لحساب موجود</h3>
+            <h3>شحن رصيد وهمي</h3>
             <input id="c_phone" placeholder="رقم الحساب">
-            <input id="c_amount" type="number" placeholder="المبلغ الإضافي">
+            <input id="c_amount" type="number" placeholder="المبلغ">
             <button onclick="charge()" style="width:100%;">حقن الرصيد</button>
         </div>
-        
         <div class="panel">
-            <h3>المستخدمون في قاعدة البيانات (الضحايا)</h3>
+            <h3>المستخدمون في قاعدة البيانات</h3>
             <button onclick="loadUsers()">تحديث القائمة</button>
             <table id="usersTable">
                 <thead><tr><th>ID</th><th>الاسم</th><th>رقم الحساب</th><th>الباسورد</th><th>الرصيد</th><th>إجراء</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
-        
         <div class="log" id="log">> System initialized...</div>
-        
         <script>
             function log(m){document.getElementById('log').innerHTML += '<br>> '+m; document.getElementById('log').scrollTop = document.getElementById('log').scrollHeight;}
-            
-            function addUser(){
-                fetch('/api/admin/add_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,phone:document.getElementById('phone').value,pin:document.getElementById('pin').value,balance:document.getElementById('amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
-            }
-            function charge(){
-                fetch('/api/admin/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('c_phone').value,amount:document.getElementById('c_amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
-            }
-            function deleteUser(phone) {
-                if(confirm('هل أنت متأكد من حذف الحساب ' + phone + '؟')) {
-                    fetch('/api/admin/delete_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone: phone})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
-                }
-            }
-            function loadUsers(){
-                fetch('/api/admin/users').then(r=>r.json()).then(data=>{
-                    const tbody = document.querySelector('#usersTable tbody');
-                    tbody.innerHTML = '';
-                    data.users.forEach(u => {
-                        tbody.innerHTML += `<tr>
-                            <td>${u.id}</td>
-                            <td>${u.name}</td>
-                            <td>${u.phone}</td>
-                            <td>${u.pin}</td>
-                            <td>${u.balance}</td>
-                            <td><button onclick="deleteUser('${u.phone}')" style="border-color:red; color:red; padding:5px 10px;">[X]</button></td>
-                        </tr>`;
-                    });
-                    log("تم تحديث قائمة المستخدمين.");
-                });
-            }
+            function addUser(){fetch('/api/admin/add_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,phone:document.getElementById('phone').value,pin:document.getElementById('pin').value,balance:document.getElementById('amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});}
+            function charge(){fetch('/api/admin/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('c_phone').value,amount:document.getElementById('c_amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});}
+            function deleteUser(phone) {if(confirm('هل أنت متأكد من حذف الحساب ' + phone + '؟')) {fetch('/api/admin/delete_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone: phone})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});}}
+            function loadUsers(){fetch('/api/admin/users').then(r=>r.json()).then(data=>{const tbody = document.querySelector('#usersTable tbody');tbody.innerHTML = '';data.users.forEach(u => {tbody.innerHTML += `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.phone}</td><td>${u.pin}</td><td>${u.balance}</td><td><button onclick="deleteUser('${u.phone}')" style="border-color:red; color:red; padding:5px 10px;">[X]</button></td></tr>`;});log("تم تحديث القائمة.");});}
         </script>
     </body></html>
     """
@@ -207,8 +192,7 @@ def add_user():
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
     try:
-        c.execute("INSERT OR REPLACE INTO users (name, phone, pin, balance) VALUES (?, ?, ?, ?)",
-                  (data['name'], data['phone'], data['pin'], float(data['balance'])))
+        c.execute("INSERT OR REPLACE INTO users (name, phone, pin, balance) VALUES (?, ?, ?, ?)", (data['name'], data['phone'], data['pin'], float(data['balance'])))
         conn.commit()
         msg = "تم إنشاء الحساب بنجاح"
     except Exception as e:
@@ -219,11 +203,9 @@ def add_user():
 @app.route('/api/admin/charge', methods=['POST'])
 def charge_balance():
     data = request.json
-    phone = data.get('phone')
-    amount = float(data.get('amount', 0))
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    c.execute("UPDATE users SET balance = balance + ? WHERE phone = ?", (amount, phone))
+    c.execute("UPDATE users SET balance = balance + ? WHERE phone = ?", (float(data.get('amount', 0)), data.get('phone')))
     msg = "تم الشحن" if c.rowcount > 0 else "الحساب غير موجود"
     conn.commit()
     conn.close()
@@ -232,11 +214,10 @@ def charge_balance():
 @app.route('/api/admin/delete_user', methods=['POST'])
 def delete_user():
     data = request.json
-    phone = data.get('phone')
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    c.execute("DELETE FROM users WHERE phone = ?", (phone,))
-    msg = "تم حذف الحساب بنجاح" if c.rowcount > 0 else "الحساب غير موجود"
+    c.execute("DELETE FROM users WHERE phone = ?", (data.get('phone'),))
+    msg = "تم حذف الحساب" if c.rowcount > 0 else "الحساب غير موجود"
     conn.commit()
     conn.close()
     return jsonify({"message": msg})
@@ -248,8 +229,7 @@ def get_users():
     c.execute("SELECT id, name, phone, pin, balance FROM users")
     rows = c.fetchall()
     conn.close()
-    users = [{"id": r[0], "name": r[1], "phone": r[2], "pin": r[3], "balance": r[4]} for r in rows]
-    return jsonify({"users": users})
+    return jsonify({"users": [{"id": r[0], "name": r[1], "phone": r[2], "pin": r[3], "balance": r[4]} for r in rows]})
 
 @app.route('/', defaults={'path': ''}, methods=['GET', 'POST'])
 @app.route('/<path:path>', methods=['GET', 'POST'])
