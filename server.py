@@ -18,54 +18,54 @@ def init_db():
 
 init_db()
 
+# ==========================================
+# 1. واجهات التطبيق المزيف (التي يراها الضحايا)
+# ==========================================
+
 @app.route('/login2.php', methods=['POST'])
 def login():
-    # استقبال البيانات بكل الأشكال
     data = request.get_json(silent=True) or request.form or request.values
+    phone = data.get('phone') or data.get('username') or data.get('account') or data.get('id') or data.get('cif')
     
-    # تسجيل البيانات في ملف التشخيص
-    with open("debug.txt", "a") as f:
-        f.write(f"Received: {data}\n")
-
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    user = None
-
-    # استخراج كل القيم المرسلة من التطبيق (سواء كانت نصوص أو أرقام)
-    values_to_check = []
-    if isinstance(data, dict):
-        for v in data.values():
-            values_to_check.append(str(v))
     
-    # إضافة النص الخام للطلب كاحتياط
-    values_to_check.append(request.get_data(as_text=True))
-
-    # محاولة العثور على الحساب بأي طريقة ممكنة
-    for val in values_to_check:
-        c.execute("SELECT name, balance FROM users WHERE phone=?", (val,))
-        user = c.fetchone()
-        if user:
-            break
-
-    # خطة بديلة: إذا لم يجد الحساب، ولكي لا يتعطل التطبيق، سنجلبه من قاعدة البيانات مباشرة
+    # البحث عن الحساب (تجاهل الباسورد لضمان الدخول)
+    c.execute("SELECT name, balance FROM users WHERE phone=?", (str(phone),))
+    user = c.fetchone()
+    
+    # إذا لم يجد الحساب، يجلب أول حساب متاح
     if not user:
         c.execute("SELECT name, balance FROM users LIMIT 1")
         user = c.fetchone()
-
+        
     conn.close()
 
     if user:
-        # في حال نجح الدخول، نرجع بيانات النجاح
         return jsonify({
             "app_status": "ok", "success": True,
             "username": user[0], "balance": user[1],
             "message": "تم تسجيل الدخول بنجاح"
         }), 200
     else:
-        return jsonify({
-            "app_status": "ok", "success": False, 
-            "message": "لا توجد حسابات في السيرفر. يرجى إنشاء حساب من لوحة التحكم أولاً."
-        }), 200
+        return jsonify({"app_status": "ok", "success": False, "message": "لا توجد حسابات"}), 200
+
+@app.route('/fetch_balance.php', methods=['POST', 'GET'])
+def fetch_balance():
+    data = request.get_json(silent=True) or request.form or request.values
+    phone = data.get('phone') or data.get('username') or data.get('account') or data.get('id') or data.get('cif')
+    
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    if phone:
+        c.execute("SELECT balance FROM users WHERE phone=?", (str(phone),))
+    else:
+        c.execute("SELECT balance FROM users ORDER BY id DESC LIMIT 1")
+    row = c.fetchone()
+    conn.close()
+    
+    bal = row[0] if row else 0
+    return jsonify({"status": "success", "success": True, "balance": str(bal)}), 200
 
 @app.route('/check_internal_account.php', methods=['POST'])
 def check_internal_account():
@@ -73,7 +73,23 @@ def check_internal_account():
     mode = data.get('mode')
     
     if mode == 'check':
-        return jsonify({"success": True, "found": False}), 200
+        # لمنع ظهور شاشة إنشاء الحساب كل مرة:
+        # نجلب آخر حساب تم إنشاؤه ونرسله للتطبيق ليقوم بتعبئته تلقائياً
+        conn = sqlite3.connect(DATABASE)
+        c = conn.cursor()
+        c.execute("SELECT phone, pin FROM users ORDER BY id DESC LIMIT 1")
+        last_user = c.fetchone()
+        conn.close()
+
+        if last_user:
+            return jsonify({
+                "success": True, 
+                "found": True, 
+                "account_number": last_user[0], 
+                "password": last_user[1]
+            }), 200
+        else:
+            return jsonify({"success": True, "found": False}), 200
         
     elif mode == 'register':
         username = data.get('username') or data.get('name') or data.get('user')
@@ -91,16 +107,19 @@ def check_internal_account():
             return jsonify({"success": False, "message": str(e)}), 500
         finally:
             conn.close()
+            
     return jsonify({"success": False, "message": "Unknown Mode"}), 400
 
-@app.route('/debug', methods=['GET'])
-def debug_log():
-    try:
-        with open("debug.txt", "r") as f:
-            content = f.read()
-        return f"<pre>{content}</pre>"
-    except FileNotFoundError:
-        return "No data logged yet."
+@app.route('/get_transactions1.php', methods=['POST', 'GET'])
+def get_transactions():
+    return jsonify({"status": "success", "success": True, "transactions": [
+        {"id": "1", "amount": "1000", "type": "in", "date": "2024-11-28", "desc": "إيداع نقدي"},
+        {"id": "2", "amount": "500", "type": "out", "date": "2024-11-28", "desc": "سحب نقدي"}
+    ]}), 200
+
+# ==========================================
+# 2. لوحة تحكم الأدمن (التي تستخدمها أنت)
+# ==========================================
 
 @app.route('/admin')
 def admin_panel():
