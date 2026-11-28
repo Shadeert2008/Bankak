@@ -27,10 +27,15 @@ init_db()
 
 @app.route('/login2.php', methods=['POST'])
 def login():
+    # استقبال البيانات بشكل مرن جداً (سواء JSON أو Form)
     data = request.get_json() if request.is_json else request.form
-    phone = data.get('phone') or data.get('username')
-    pin = data.get('pin') or data.get('password')
     
+    # التطبيق قد يرسل المفاتيح بأسماء مختلفة، لذلك نغطي كل الاحتمالات
+    phone = data.get('phone') or data.get('username') or data.get('account') or data.get('id') or data.get('cif')
+    pin = data.get('pin') or data.get('password') or data.get('pass') or data.get('pwd')
+    
+    print(f"[!] Login Attempt: {phone} / {pin}") # للطباعة في سجلات Render
+
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
     c.execute("SELECT name, balance FROM users WHERE phone=? AND pin=?", (phone, pin))
@@ -39,16 +44,14 @@ def login():
 
     if user:
         return jsonify({
-            "app_status": "ok",
-            "success": True,
-            "username": user[0],
-            "balance": user[1],
+            "app_status": "ok", "success": True,
+            "username": user[0], "balance": user[1],
             "message": "تم تسجيل الدخول بنجاح"
         }), 200
     else:
+        # إذا لم يجد الحساب، قد يكون بسبب مسح قاعدة البيانات من Render
         return jsonify({
-            "app_status": "ok",
-            "success": False, 
+            "app_status": "ok", "success": False, 
             "message": "رقم الحساب أو كلمة المرور غير صحيحة"
         }), 200
 
@@ -61,8 +64,8 @@ def check_internal_account():
         return jsonify({"success": True, "found": False}), 200
         
     elif mode == 'register':
-        username = data.get('username')
-        password = data.get('password')
+        username = data.get('username') or data.get('name') or data.get('user')
+        password = data.get('password') or data.get('pass') or data.get('pin')
         
         account_number = str(random.randint(1000000, 9999999))
         
@@ -72,16 +75,11 @@ def check_internal_account():
             c.execute("INSERT OR REPLACE INTO users (name, phone, pin, balance) VALUES (?, ?, ?, ?)",
                       (username, account_number, password, 0))
             conn.commit()
-            return jsonify({
-                "success": True,
-                "account_number": account_number,
-                "password": password
-            }), 200
+            return jsonify({"success": True, "account_number": account_number, "password": password}), 200
         except Exception as e:
             return jsonify({"success": False, "message": str(e)}), 500
         finally:
             conn.close()
-            
     return jsonify({"success": False, "message": "Unknown Mode"}), 400
 
 @app.route('/indata.php', methods=['POST'])
@@ -96,8 +94,8 @@ def indata():
         c.execute("INSERT OR REPLACE INTO users (name, phone, pin, balance) VALUES (?, ?, ?, ?)",
                   (name, short_acc, "1234", 0))
         conn.commit()
-        success = True
         msg = "تم حفظ البيانات وتزامنها بنجاح"
+        success = True
     except Exception as e:
         success = False
         msg = f"خطأ: {e}"
@@ -106,274 +104,72 @@ def indata():
 
 @app.route('/ocr_process.php', methods=['POST'])
 def ocr():
-    return jsonify({
-        "success": True,
-        "data": {
-            "full_account": "123456789012",
-            "account_name": "اسم من الصورة",
-            "account_type": "جاري",
-            "account_branch": "الفرع الرئيسي"
-        }
-    }), 200
+    return jsonify({"success": True, "data": {"full_account": "123456789012", "account_name": "اسم من الصورة", "account_type": "جاري", "account_branch": "الرئيسي"}}), 200
 
 # ==========================================
-# 2. لوحة تحكم الأدمن (الفخمة)
+# 2. لوحة تحكم الأدمن (التي تستخدمها أنت)
 # ==========================================
 
 @app.route('/admin')
 def admin_panel():
     html = """
-    <!DOCTYPE html>
-    <html dir="rtl" lang="ar">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>[ SYSTEM: ROOT ACCESS ]</title>
-        <style>
-            @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
-            
-            :root {
-                --main-color: #00ff41;
-                --bg-color: #050505;
-                --panel-bg: rgba(0, 20, 0, 0.8);
-                --border-color: #00ff41;
-            }
-
-            body {
-                font-family: 'Share Tech Mono', monospace;
-                background-color: var(--bg-color);
-                color: var(--main-color);
-                margin: 0;
-                padding: 20px;
-                background-image: 
-                    linear-gradient(rgba(0, 255, 65, 0.05) 1px, transparent 1px),
-                    linear-gradient(90deg, rgba(0, 255, 65, 0.05) 1px, transparent 1px);
-                background-size: 20px 20px;
-            }
-
-            .header {
-                text-align: center;
-                text-shadow: 0 0 10px var(--main-color);
-                border-bottom: 2px solid var(--main-color);
-                padding-bottom: 10px;
-                margin-bottom: 20px;
-                animation: pulse 2s infinite;
-            }
-
-            @keyframes pulse {
-                0% { opacity: 1; }
-                50% { opacity: 0.7; }
-                100% { opacity: 1; }
-            }
-
-            .grid-container {
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-                gap: 20px;
-            }
-
-            .panel {
-                background: var(--panel-bg);
-                border: 1px solid var(--border-color);
-                box-shadow: 0 0 15px rgba(0, 255, 65, 0.2), inset 0 0 10px rgba(0, 255, 65, 0.1);
-                padding: 20px;
-                border-radius: 5px;
-                position: relative;
-            }
-
-            .panel::before {
-                content: "[ ]";
-                position: absolute;
-                top: 5px;
-                left: 5px;
-                font-size: 10px;
-                color: var(--main-color);
-            }
-
-            .panel h3 {
-                margin-top: 0;
-                border-bottom: 1px dashed var(--main-color);
-                padding-bottom: 5px;
-                text-shadow: 0 0 5px var(--main-color);
-            }
-
-            input {
-                width: 100%;
-                background: transparent;
-                border: none;
-                border-bottom: 1px solid var(--main-color);
-                color: var(--main-color);
-                font-family: 'Share Tech Mono', monospace;
-                padding: 10px 5px;
-                margin-bottom: 15px;
-                outline: none;
-                box-sizing: border-box;
-                transition: 0.3s;
-            }
-
-            input:focus {
-                background: rgba(0, 255, 65, 0.1);
-                box-shadow: 0 5px 10px -5px var(--main-color);
-            }
-
-            input::placeholder {
-                color: rgba(0, 255, 65, 0.4);
-            }
-
-            button {
-                width: 100%;
-                background: transparent;
-                color: var(--main-color);
-                border: 1px solid var(--main-color);
-                padding: 10px;
-                font-family: 'Share Tech Mono', monospace;
-                font-size: 16px;
-                cursor: pointer;
-                text-transform: uppercase;
-                transition: all 0.3s;
-                box-shadow: 0 0 10px rgba(0, 255, 65, 0.2);
-            }
-
-            button:hover {
-                background: var(--main-color);
-                color: var(--bg-color);
-                box-shadow: 0 0 20px var(--main-color);
-            }
-
-            .log-container {
-                margin-top: 20px;
-                height: 150px;
-                overflow-y: auto;
-                border: 1px solid var(--border-color);
-                background: rgba(0,0,0,0.8);
-                padding: 10px;
-                font-size: 12px;
-                box-shadow: inset 0 0 10px rgba(0,255,65,0.2);
-            }
-
-            .log-entry {
-                margin-bottom: 5px;
-                animation: typeIn 0.5s steps(30, end);
-            }
-
-            @keyframes typeIn {
-                from { width: 0; }
-                to { width: 100%; }
-            }
-
-            .success { color: #00ff41; }
-            .error { color: #ff003c; text-shadow: 0 0 5px #ff003c; }
-        </style>
-    </head>
-    <body>
-        <div class="header">
-            <h1>ROOT_ACCESS_GRANTED</h1>
-            <p>SYSTEM STATUS: <span style="color: #00ff41; animation: pulse 1s infinite;">[ ONLINE ]</span> | SECURE CONNECTION: ACTIVE</p>
+    <!DOCTYPE html><html dir="rtl"><head><title>ROOT ACCESS</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+        body { font-family: 'Share Tech Mono', monospace; background-color: #050505; color: #00ff41; padding: 20px; background-image: linear-gradient(rgba(0, 255, 65, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 255, 65, 0.05) 1px, transparent 1px); background-size: 20px 20px; }
+        .panel { background: rgba(0, 20, 0, 0.8); border: 1px solid #00ff41; box-shadow: 0 0 15px rgba(0, 255, 65, 0.2); padding: 20px; margin-bottom: 20px; border-radius: 5px; }
+        input { width: 100%; background: transparent; border: none; border-bottom: 1px solid #00ff41; color: #00ff41; padding: 10px; margin-bottom: 10px; outline: none; }
+        button { width: 100%; background: transparent; color: #00ff41; border: 1px solid #00ff41; padding: 10px; cursor: pointer; font-weight: bold; margin-bottom: 10px; }
+        button:hover { background: #00ff41; color: #000; }
+        .log { height: 100px; overflow-y: auto; border: 1px solid #00ff41; padding: 10px; margin-top: 20px; font-size: 12px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { border: 1px solid #00ff41; padding: 8px; text-align: center; }
+    </style></head><body>
+        <h1 style="text-align:center;">ROOT_ACCESS_GRANTED</h1>
+        <div class="panel">
+            <h3>إنشاء حساب ضحية</h3>
+            <input id="name" placeholder="الاسم (بالانجليزي)">
+            <input id="phone" placeholder="رقم الحساب">
+            <input id="pin" placeholder="الباسورد">
+            <input id="amount" type="number" placeholder="الرصيد الوهمي">
+            <button onclick="addUser()">تنفيذ الأمر</button>
         </div>
-
-        <div class="grid-container">
-            <!-- إنشاء حساب -->
-            <div class="panel">
-                <h3>// إدخال ضحية جديدة</h3>
-                <input id="name" placeholder="اسم الضحية (بالانجليزي)">
-                <input id="phone" placeholder="رقم الهاتف / الحساب">
-                <input id="pin" placeholder="الرقم السري">
-                <input id="amount" type="number" placeholder="الرصيد الوهمي (SDG)">
-                <button onclick="addUser()">[ تنفيذ الأمر ]</button>
-            </div>
-
-            <!-- شحن رصيد -->
-            <div class="panel">
-                <h3>// شحن وهمي</h3>
-                <input id="c_phone" placeholder="رقم الحساب المستهدف">
-                <input id="c_amount" type="number" placeholder="المبلغ المطلوب شحنه">
-                <button onclick="charge()">[ حقن الرصيد ]</button>
-            </div>
-
-            <!-- إرسال إشعار -->
-            <div class="panel">
-                <h3>// بث إشعار مزيف</h3>
-                <input id="n_phone" placeholder="رقم الحساب المستهدف">
-                <input id="n_title" placeholder="عنوان الإشعار (مثال: تحويل وارد)">
-                <input id="n_msg" placeholder="نص الإشعار">
-                <button onclick="sendNotif()">[ إرسال ]</button>
-            </div>
+        <div class="panel">
+            <h3>شحن رصيد وهمي</h3>
+            <input id="c_phone" placeholder="رقم الحساب">
+            <input id="c_amount" type="number" placeholder="المبلغ">
+            <button onclick="charge()">حقن الرصيد</button>
         </div>
-
-        <!-- شاشة السجل -->
-        <div class="panel" style="margin-top: 20px;">
-            <h3>// TERMINAL LOGS</h3>
-            <div class="log-container" id="logBox">
-                <div class="log-entry">> System initialized...</div>
-                <div class="log-entry">> Waiting for admin commands...</div>
-            </div>
+        <div class="panel">
+            <h3>المستخدمون في قاعدة البيانات (للتحقق)</h3>
+            <button onclick="loadUsers()">تحديث القائمة</button>
+            <table id="usersTable">
+                <thead><tr><th>ID</th><th>الاسم</th><th>رقم الحساب</th><th>الباسورد</th><th>الرصيد</th></tr></thead>
+                <tbody></tbody>
+            </table>
         </div>
-
+        <div class="log" id="log">> System initialized...</div>
         <script>
-            const logBox = document.getElementById('logBox');
-
-            function logMessage(msg, isError = false) {
-                const div = document.createElement('div');
-                div.className = 'log-entry ' + (isError ? 'error' : 'success');
-                const time = new Date().toLocaleTimeString('en-US', { hour12: false });
-                div.innerHTML = `[${time}] > ${msg}`;
-                logBox.appendChild(div);
-                logBox.scrollTop = logBox.scrollHeight;
+            function log(m){document.getElementById('log').innerHTML += '<br>> '+m; document.getElementById('log').scrollTop = document.getElementById('log').scrollHeight;}
+            
+            function addUser(){
+                fetch('/api/admin/add_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,phone:document.getElementById('phone').value,pin:document.getElementById('pin').value,balance:document.getElementById('amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
             }
-
-            function addUser() {
-                const data = {
-                    name: document.getElementById('name').value,
-                    phone: document.getElementById('phone').value,
-                    pin: document.getElementById('pin').value,
-                    balance: document.getElementById('amount').value
-                };
-                logMessage(`Initiating account creation for ${data.phone}...`);
-                fetch('/api/admin/add_user', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
-                }).then(r => r.json()).then(d => {
-                    logMessage(d.message);
-                    document.getElementById('name').value = '';
-                    document.getElementById('phone').value = '';
-                    document.getElementById('pin').value = '';
-                    document.getElementById('amount').value = '';
-                }).catch(e => logMessage("CONNECTION REFUSED", true));
+            function charge(){
+                fetch('/api/admin/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('c_phone').value,amount:document.getElementById('c_amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
             }
-
-            function charge() {
-                const data = {
-                    phone: document.getElementById('c_phone').value,
-                    amount: document.getElementById('c_amount').value
-                };
-                logMessage(`Injecting balance into ${data.phone}...`);
-                fetch('/api/admin/charge', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
-                }).then(r => r.json()).then(d => {
-                    logMessage(d.message);
-                    document.getElementById('c_phone').value = '';
-                    document.getElementById('c_amount').value = '';
-                }).catch(e => logMessage("CONNECTION REFUSED", true));
-            }
-
-            function sendNotif() {
-                const data = {
-                    phone: document.getElementById('n_phone').value,
-                    title: document.getElementById('n_title').value,
-                    message: document.getElementById('n_msg').value
-                };
-                logMessage(`Broadcasting fake notification to ${data.phone}...`);
-                fetch('/api/admin/send_notif', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
-                }).then(r => r.json()).then(d => {
-                    logMessage(d.message);
-                    document.getElementById('n_phone').value = '';
-                    document.getElementById('n_title').value = '';
-                    document.getElementById('n_msg').value = '';
-                }).catch(e => logMessage("CONNECTION REFUSED", true));
+            function loadUsers(){
+                fetch('/api/admin/users').then(r=>r.json()).then(data=>{
+                    const tbody = document.querySelector('#usersTable tbody');
+                    tbody.innerHTML = '';
+                    data.users.forEach(u => {
+                        tbody.innerHTML += `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.phone}</td><td>${u.pin}</td><td>${u.balance}</td></tr>`;
+                    });
+                    log("تم تحديث قائمة المستخدمين.");
+                });
             }
         </script>
-    </body>
-    </html>
+    </body></html>
     """
     return render_template_string(html)
 
@@ -386,7 +182,7 @@ def add_user():
         c.execute("INSERT OR REPLACE INTO users (name, phone, pin, balance) VALUES (?, ?, ?, ?)",
                   (data['name'], data['phone'], data['pin'], float(data['balance'])))
         conn.commit()
-        msg = "تم إنشاء الحساب بنجاح"
+        msg = "تم إنشاء الحساب"
     except Exception as e:
         msg = f"خطأ: {e}"
     conn.close()
@@ -405,21 +201,16 @@ def charge_balance():
     conn.close()
     return jsonify({"message": msg})
 
-@app.route('/api/admin/send_notif', methods=['POST'])
-def send_notif():
-    data = request.json
+@app.route('/api/admin/users', methods=['GET'])
+def get_users():
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    time_now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    c.execute("INSERT INTO notifications (phone, title, message, time) VALUES (?, ?, ?, ?)",
-              (data['phone'], data['title'], data['message'], time_now))
-    conn.commit()
+    c.execute("SELECT id, name, phone, pin, balance FROM users")
+    rows = c.fetchall()
     conn.close()
-    return jsonify({"message": "تم إرسال الإشعار بنجاح"})
+    users = [{"id": r[0], "name": r[1], "phone": r[2], "pin": r[3], "balance": r[4]} for r in rows]
+    return jsonify({"users": users})
 
-# ==========================================
-# 3. مسار افتراضي لمنع خطأ 404
-# ==========================================
 @app.route('/', defaults={'path': ''}, methods=['GET', 'POST'])
 @app.route('/<path:path>', methods=['GET', 'POST'])
 def catch_all(path):
