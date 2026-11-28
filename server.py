@@ -24,15 +24,20 @@ init_db()
 
 @app.route('/login2.php', methods=['POST'])
 def login():
-    data = request.get_json() if request.is_json else request.form
+    data = request.get_json(silent=True) or request.form or request.values
     
-    # استقبال البيانات بمرونة
+    # استخراج رقم الحساب بكل الطرق الممكنة
     phone = data.get('phone') or data.get('username') or data.get('account') or data.get('id') or data.get('cif')
-    pin = data.get('pin') or data.get('password') or data.get('pass') or data.get('pwd')
+    
+    # حفظ البيانات في ملف للتشخيص (لمعرفة ما يرسله التطبيق)
+    with open("debug.txt", "a") as f:
+        f.write(f"Received: {data}\nExtracted Phone: {phone}\n---\n")
 
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
-    c.execute("SELECT name, balance FROM users WHERE phone=? AND pin=?", (phone, pin))
+    
+    # التعديل هنا: نتجاهل كلمة المرور ونبحث برقم الحساب فقط لضمان الدخول
+    c.execute("SELECT name, balance FROM users WHERE phone=?", (phone,))
     user = c.fetchone()
     conn.close()
 
@@ -43,10 +48,9 @@ def login():
             "message": "تم تسجيل الدخول بنجاح"
         }), 200
     else:
-        # في حال لم يجد الحساب (لأنك لم تقم بإنشائه في لوحة التحكم)
         return jsonify({
             "app_status": "ok", "success": False, 
-            "message": "رقم الحساب أو كلمة المرور غير صحيحة"
+            "message": "رقم الحساب غير موجود في السيرفر"
         }), 200
 
 @app.route('/check_internal_account.php', methods=['POST'])
@@ -58,7 +62,6 @@ def check_internal_account():
         return jsonify({"success": True, "found": False}), 200
         
     elif mode == 'register':
-        # نسمح بإنشاء الحساب من التطبيق (سيتم إضافته للوحة التحكم برصيد صفر)
         username = data.get('username') or data.get('name') or data.get('user')
         password = data.get('password') or data.get('pass') or data.get('pin')
         account_number = str(random.randint(1000000, 9999999))
@@ -76,6 +79,16 @@ def check_internal_account():
             conn.close()
     return jsonify({"success": False, "message": "Unknown Mode"}), 400
 
+# صفحة التشخيص (لمعرفة ما يرسله التطبيق بالضبط)
+@app.route('/debug', methods=['GET'])
+def debug_log():
+    try:
+        with open("debug.txt", "r") as f:
+            content = f.read()
+        return f"<pre>{content}</pre>"
+    except FileNotFoundError:
+        return "No data logged yet."
+
 # ==========================================
 # 2. لوحة تحكم الأدمن (التي تستخدمها أنت)
 # ==========================================
@@ -89,36 +102,41 @@ def admin_panel():
         body { font-family: 'Share Tech Mono', monospace; background-color: #050505; color: #00ff41; padding: 20px; background-image: linear-gradient(rgba(0, 255, 65, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 255, 65, 0.05) 1px, transparent 1px); background-size: 20px 20px; }
         .panel { background: rgba(0, 20, 0, 0.8); border: 1px solid #00ff41; box-shadow: 0 0 15px rgba(0, 255, 65, 0.2); padding: 20px; margin-bottom: 20px; border-radius: 5px; }
         input { width: 100%; background: transparent; border: none; border-bottom: 1px solid #00ff41; color: #00ff41; padding: 10px; margin-bottom: 10px; outline: none; }
-        button { width: 100%; background: transparent; color: #00ff41; border: 1px solid #00ff41; padding: 10px; cursor: pointer; font-weight: bold; margin-bottom: 10px; }
+        button { background: transparent; color: #00ff41; border: 1px solid #00ff41; padding: 10px; cursor: pointer; font-weight: bold; margin-bottom: 10px; }
         button:hover { background: #00ff41; color: #000; }
         .log { height: 100px; overflow-y: auto; border: 1px solid #00ff41; padding: 10px; margin-top: 20px; font-size: 12px; }
         table { width: 100%; border-collapse: collapse; margin-top: 10px; }
         th, td { border: 1px solid #00ff41; padding: 8px; text-align: center; }
     </style></head><body>
         <h1 style="text-align:center;">ROOT_ACCESS_GRANTED</h1>
+        
         <div class="panel">
             <h3>إدخال ضحية جديدة (تحديد الرصيد يدوياً)</h3>
             <input id="name" placeholder="الاسم (بالانجليزي)">
             <input id="phone" placeholder="رقم الحساب (الذي ستخبره للضحية)">
             <input id="pin" placeholder="كلمة المرور (التي ستخبره للضحية)">
             <input id="amount" type="number" placeholder="الرصيد الوهمي (SDG)">
-            <button onclick="addUser()">تنفيذ الأمر</button>
+            <button onclick="addUser()" style="width:100%;">تنفيذ الأمر</button>
         </div>
+        
         <div class="panel">
             <h3>شحن رصيد وهمي لحساب موجود</h3>
             <input id="c_phone" placeholder="رقم الحساب">
             <input id="c_amount" type="number" placeholder="المبلغ الإضافي">
-            <button onclick="charge()">حقن الرصيد</button>
+            <button onclick="charge()" style="width:100%;">حقن الرصيد</button>
         </div>
+        
         <div class="panel">
             <h3>المستخدمون في قاعدة البيانات (الضحايا)</h3>
             <button onclick="loadUsers()">تحديث القائمة</button>
             <table id="usersTable">
-                <thead><tr><th>ID</th><th>الاسم</th><th>رقم الحساب</th><th>الباسورد</th><th>الرصيد</th></tr></thead>
+                <thead><tr><th>ID</th><th>الاسم</th><th>رقم الحساب</th><th>الباسورد</th><th>الرصيد</th><th>إجراء</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
+        
         <div class="log" id="log">> System initialized...</div>
+        
         <script>
             function log(m){document.getElementById('log').innerHTML += '<br>> '+m; document.getElementById('log').scrollTop = document.getElementById('log').scrollHeight;}
             
@@ -128,12 +146,24 @@ def admin_panel():
             function charge(){
                 fetch('/api/admin/charge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:document.getElementById('c_phone').value,amount:document.getElementById('c_amount').value})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
             }
+            function deleteUser(phone) {
+                if(confirm('هل أنت متأكد من حذف الحساب ' + phone + '؟')) {
+                    fetch('/api/admin/delete_user',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone: phone})}).then(r=>r.json()).then(d=>{log(d.message); loadUsers();});
+                }
+            }
             function loadUsers(){
                 fetch('/api/admin/users').then(r=>r.json()).then(data=>{
                     const tbody = document.querySelector('#usersTable tbody');
                     tbody.innerHTML = '';
                     data.users.forEach(u => {
-                        tbody.innerHTML += `<tr><td>${u.id}</td><td>${u.name}</td><td>${u.phone}</td><td>${u.pin}</td><td>${u.balance}</td></tr>`;
+                        tbody.innerHTML += `<tr>
+                            <td>${u.id}</td>
+                            <td>${u.name}</td>
+                            <td>${u.phone}</td>
+                            <td>${u.pin}</td>
+                            <td>${u.balance}</td>
+                            <td><button onclick="deleteUser('${u.phone}')" style="border-color:red; color:red; padding:5px 10px;">[X]</button></td>
+                        </tr>`;
                     });
                     log("تم تحديث قائمة المستخدمين.");
                 });
@@ -167,6 +197,18 @@ def charge_balance():
     c = conn.cursor()
     c.execute("UPDATE users SET balance = balance + ? WHERE phone = ?", (amount, phone))
     msg = "تم الشحن" if c.rowcount > 0 else "الحساب غير موجود"
+    conn.commit()
+    conn.close()
+    return jsonify({"message": msg})
+
+@app.route('/api/admin/delete_user', methods=['POST'])
+def delete_user():
+    data = request.json
+    phone = data.get('phone')
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    c.execute("DELETE FROM users WHERE phone = ?", (phone,))
+    msg = "تم حذف الحساب بنجاح" if c.rowcount > 0 else "الحساب غير موجود"
     conn.commit()
     conn.close()
     return jsonify({"message": msg})
