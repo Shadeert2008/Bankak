@@ -10,12 +10,15 @@ DATABASE = "scam_server.db"
 def init_db():
     conn = sqlite3.connect(DATABASE)
     c = conn.cursor()
+    # جدول المستخدمين (الضحايا)
     c.execute('''CREATE TABLE IF NOT EXISTS users (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  phone TEXT UNIQUE, pin TEXT, name TEXT, balance REAL DEFAULT 0)''')
+    # جدول المستفيدين (للتحويلات)
     c.execute('''CREATE TABLE IF NOT EXISTS beneficiaries (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  full_acc TEXT, short_acc TEXT, name TEXT, type TEXT, branch TEXT)''')
+    # جدول الإشعارات
     c.execute('''CREATE TABLE IF NOT EXISTS notifications (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  phone TEXT, title TEXT, message TEXT, time TEXT)''')
@@ -24,6 +27,7 @@ def init_db():
 
 init_db()
 
+# --- مسار التشخيص (لمعرفة ماذا يرسل التطبيق) ---
 @app.route('/debug', methods=['GET'])
 def debug_log():
     try:
@@ -104,7 +108,6 @@ def indata():
     data = request.get_json(silent=True) or request.form or request.values
     with open("debug.txt", "a") as f: f.write(f"INDATA: {data}\n")
     
-    # التطبيق يرسل هذه الحقول بالضبط بناءً على سجلاتك
     full_acc = data.get('full_account_number') or data.get('full_account')
     short_acc = data.get('short_account_number') or data.get('short_account')
     name = data.get('account_name') or data.get('name')
@@ -125,13 +128,9 @@ def indata():
     conn.close()
     return jsonify({"success": success, "message": msg}), 200
 
-# مسار جلب بيانات الحساب (تم تعديله ليتوافق مع الحقول التي يرسلها التطبيق)
 @app.route('/search/fetch_account_details.php', methods=['POST', 'GET'])
 def fetch_account_details():
     data = request.get_json(silent=True) or request.form or request.values
-    with open("debug.txt", "a") as f: f.write(f"FETCH_ACCOUNT: {data}\n")
-    
-    # التطبيق يرسل short_account_number
     target_acc = str(data.get('short_account_number') or data.get('account') or data.get('account_number') or "")
     
     conn = sqlite3.connect(DATABASE)
@@ -145,41 +144,61 @@ def fetch_account_details():
     else:
         acc_name, full_acc, acc_type, branch = "اسم المستلم الوهمي", target_acc, "جاري", "الفرع الرئيسي"
 
-    # نرسل الرد بكل الصيغ الممكنة لكي يفهمها التطبيق
     return jsonify({
         "status": "success", "success": True, "app_status": "ok", "message": "تم العثور على الحساب",
-        "account_name": acc_name, 
-        "account_owner": acc_name,
-        "full_account_number": full_acc,
-        "account_number": full_acc, 
-        "account_type": acc_type, 
-        "account_branch": branch,
-        "branch": branch, 
-        "currency": "SDG",
-        "data": {
-            "account_name": acc_name, "account_owner": acc_name, "full_account_number": full_acc, 
-            "account_number": full_acc, "account_type": acc_type, "account_branch": branch
-        }
+        "account_name": acc_name, "account_owner": acc_name, "full_account_number": full_acc, "account_number": full_acc,
+        "account_type": acc_type, "account_branch": branch, "branch": branch, "currency": "SDG",
+        "data": {"account_name": acc_name, "account_owner": acc_name, "full_account_number": full_acc, "account_number": full_acc, "account_type": acc_type, "account_branch": branch}
     }), 200
 
+# --- تم تعديل هذا المسار لخصم الرصيد ---
 @app.route('/process_transfer.php', methods=['POST', 'GET'])
 def process_transfer():
     data = request.get_json(silent=True) or request.form or request.values
     with open("debug.txt", "a") as f: f.write(f"TRANSFER: {data}\n")
     
+    amount_str = data.get('amount') or data.get('price') or data.get('value') or data.get('transfer_amount') or data.get('price_key')
+    from_acc = data.get('from_account') or data.get('account') or data.get('user_account_number') or data.get('chose_account_key') or data.get('sender') or data.get('account_number')
+    
+    try:
+        amount = float(str(amount_str).replace(',', '')) if amount_str else 0.0
+    except:
+        amount = 0.0
+
+    new_balance = 0.0
+    if from_acc and amount > 0:
+        conn = sqlite3.connect(DATABASE)
+        c = conn.cursor()
+        c.execute("SELECT balance FROM users WHERE phone=?", (str(from_acc),))
+        row = c.fetchone()
+        if row:
+            current_balance = row[0]
+            new_balance = max(0.0, current_balance - amount)
+            c.execute("UPDATE users SET balance=? WHERE phone=?", (new_balance, str(from_acc)))
+            conn.commit()
+        conn.close()
+
     return jsonify({
         "status": "success", 
         "success": True, 
         "app_status": "ok", 
         "message": "تمت عملية التحويل بنجاح", 
         "transaction_id": str(random.randint(100000000, 999999999)), 
-        "new_balance": 1000000.0,
+        "new_balance": new_balance, 
         "reference_number": str(random.randint(100000000, 999999999))
     }), 200
 
 @app.route('/get_transactions1.php', methods=['POST', 'GET'])
 def get_transactions():
-    return jsonify({"status": "success", "success": True, "transactions": []}), 200
+    data = request.get_json(silent=True) or request.form or request.values
+    phone = data.get('phone') or data.get('username') or data.get('account') or data.get('id') or data.get('cif')
+    conn = sqlite3.connect(DATABASE)
+    c = conn.cursor()
+    c.execute("SELECT title, message, time FROM notifications WHERE phone=? ORDER BY id DESC", (str(phone),))
+    rows = c.fetchall()
+    conn.close()
+    trans = [{"id": i, "type": "in", "amount": "1000", "date": r[2], "desc": f"{r[0]}: {r[1]}"} for i, r in enumerate(rows)]
+    return jsonify({"status": "success", "success": True, "transactions": trans}), 200
 
 @app.route('/ocr_process.php', methods=['POST'])
 def ocr():
@@ -337,4 +356,4 @@ def catch_all(path):
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 5000))
-    app.run(host='0.0.0.0', port=port)
+    app.run(host='0.0.0.0', port=port) 
